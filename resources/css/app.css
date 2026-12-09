@@ -1,0 +1,42 @@
+@import 'tailwindcss/base';
+@import 'tailwindcss/components';
+@import 'tailwindcss/utilities';
+
+/* VaultChat base layer: a calm, professional palette suited to regulated
+   workplaces. All styling is local; no external font or CDN is loaded. */
+
+html,
+body {
+    height: 100%;
+}
+
+body {
+    @apply bg-slate-100 text-slate-800 antialiased;
+}
+
+/* Thin scrollbars inside the conversation columns. */
+.vc-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: theme('colors.slate.300') transparent;
+}
+
+.vc-scroll::-webkit-scrollbar {
+    width: 8px;
+}
+
+.vc-scroll::-webkit-scrollbar-thumb {
+    @apply rounded-full bg-slate-300;
+}
+
+/* Message bubbles. */
+.vc-bubble-self {
+    @apply bg-brand-600 text-white;
+}
+
+.vc-bubble-other {
+    @apply bg-white text-slate-800 border border-slate-200;
+}
+
+[x-cloak] {
+    display: none !important;
+}

@@ -1,0 +1,141 @@
+# VaultChat Compliance Messaging Hub - Docker Compose stack.
+# Single command bootstrap: `docker compose up --build`.
+# All services run on a private network; only the web tier is published.
+services:
+  db:
+    image: postgres:16
+    container_name: vaultchat_db
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-vaultchat}
+      POSTGRES_USER: ${DB_USERNAME:-vaultchat}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-vaultchat_secret}
+    volumes:
+      - vaultchat_db_data:/var/lib/postgresql/data
+    ports:
+      # Host 55432 avoids clashing with a local PostgreSQL on 5432.
+      - "55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-vaultchat} -d ${DB_DATABASE:-vaultchat}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks:
+      - vaultchat
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: app
+    container_name: vaultchat_app
+    # The entrypoint runs migrations + seeds then starts PHP-FPM.
+    command: ["php-fpm", "-F"]
+    environment:
+      CONTAINER_ROLE: app
+    env_file:
+      - .env.example
+    volumes:
+      - vaultchat_storage:/var/www/html/storage/app
+      # Shared with the web tier: the entrypoint seeds compiled public assets
+      # (index.php + Vite build) into this volume so nginx can serve them.
+      - vaultchat_public:/var/www/html/public
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - vaultchat
+
+  web:
+    image: nginx:1.27-alpine
+    container_name: vaultchat_web
+    volumes:
+      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - vaultchat_public:/var/www/html/public:ro
+    ports:
+      # Host 8080 avoids clashing with common local servers on 80/8000.
+      - "8080:80"
+    depends_on:
+      - app
+    networks:
+      - vaultchat
+
+  queue:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: app
+    container_name: vaultchat_queue
+    command: ["php", "artisan", "queue:work", "--sleep=1", "--tries=3", "--max-time=3600"]
+    environment:
+      CONTAINER_ROLE: queue
+    env_file:
+      - .env.example
+    volumes:
+      - vaultchat_storage:/var/www/html/storage/app
+    depends_on:
+      app:
+        condition: service_started
+      db:
+        condition: service_healthy
+    networks:
+      - vaultchat
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: app
+    container_name: vaultchat_scheduler
+    command: ["php", "artisan", "schedule:work"]
+    environment:
+      CONTAINER_ROLE: scheduler
+    env_file:
+      - .env.example
+    volumes:
+      - vaultchat_storage:/var/www/html/storage/app
+    depends_on:
+      app:
+        condition: service_started
+      db:
+        condition: service_healthy
+    networks:
+      - vaultchat
+
+  # Unit-test runner. Built from the dev-dependency "test" stage and started
+  # only via the "test" profile (so `docker compose up` never launches it).
+  # It runs the PHPUnit suite against an isolated 'vaultchat_test' database and
+  # writes a JUnit report into ./.test-artifacts for the host runner to parse.
+  tests:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: test
+    container_name: vaultchat_tests
+    profiles:
+      - test
+    environment:
+      CONTAINER_ROLE: test
+      APP_ENV: testing
+      DB_DATABASE: vaultchat_test
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      ARTIFACTS_DIR: /var/www/html/.test-artifacts
+    env_file:
+      - .env.example
+    volumes:
+      - ./.test-artifacts:/var/www/html/.test-artifacts
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - vaultchat
+
+networks:
+  vaultchat:
+    driver: bridge
+
+volumes:
+  vaultchat_db_data:
+  vaultchat_storage:
+  vaultchat_public:
